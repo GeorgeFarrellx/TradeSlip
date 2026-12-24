@@ -44,7 +44,7 @@
     numbering: { prefix: 'INV-', next: 1 },
     template: { layout: 'classic', colour: '#0f6b63', logo: '', note: '' },
   };
-  const LISTS = { setting: 'settings', customer: 'customers', item: 'items', logo: 'logos' };
+  const LISTS = { setting: 'settings', customer: 'customers', item: 'items', logo: 'logos', payment: 'payments' };
 
   /**
    * Opens an account. session: from TS.session. onChange: called when something arrives from the server.
@@ -53,7 +53,9 @@
   TS.openStore = async function (accountId, session, onChange, visiting) {
     let S = null;
     if (!visiting) { try { S = await disk('readonly', function (o) { return o.get(accountId); }); } catch (e) { S = null; } }
-    S = S || { v: 1, rev: 0, account: null, settings: {}, customers: {}, items: {}, logos: {}, invoices: {}, waiting: {}, stuck: {} };
+    S = S || { v: 2, rev: 0, account: null, settings: {}, customers: {}, items: {}, logos: {}, payments: {}, invoices: {}, waiting: {}, stuck: {} };
+    // Saved by a version that didn't know about payments, and passed over any it was sent: ask for everything again.
+    if (S.v < 2) { S.v = 2; S.payments = {}; S.rev = 0; }
     let last = 0;      // each change is stamped later than the one before, even if the phone's clock jumps back
     const stamp = function () { last = Math.max(Date.now(), last + 1); return new Date(last).toISOString(); };
 
@@ -257,6 +259,32 @@
         changed('invoice:' + inv.id, at);
         return save();
       },
+
+      // What has been paid is kept apart from the invoice, so marking one paid never changes it or its PDF.
+      /** Works out how invoices stand (TS.standing). Ask for it once for a whole list. */
+      standings: function () {
+        const paid = {}, credits = {};
+        Object.keys(S.payments).forEach(function (id) {
+          const p = S.payments[id];
+          if (!p.deleted) (paid[p.data.invoice] = paid[p.data.invoice] || []).push(Object.assign({ id: id }, p.data));
+        });
+        store.invoices().forEach(function (i) { if (i.data.credit && i.status === 'sent' && !i.data.cancelled) (credits[i.data.credit.of] = credits[i.data.credit.of] || []).push(i); });
+        return function (inv) {
+          const list = (paid[inv.id] || []).sort(function (a, b) { return a.on < b.on ? -1 : a.on > b.on ? 1 : 0; }), notes = credits[inv.id] || [];
+          return Object.assign(TS.standing(inv.data, list, notes.map(function (c) { return c.data; })), { payments: list, credits: notes });
+        };
+      },
+      standing: function (inv) { return store.standings()(inv); },
+      /** type: 'paid' or 'refund', with an amount in pence, or 'bad': they've given up on the rest. */
+      pay: function (inv, type, on, amount) {
+        const id = type === 'bad' ? 'bad-' + inv.id : TS.uid(), data = { invoice: inv.id, type: type, on: on };
+        if (type !== 'bad') data.amount = amount;
+        S.payments[id] = { data: data };
+        changed('payment:' + id, stamp());
+        store.confirm(inv.id);   // if it's been paid, it was sent, and it was right
+      },
+      unpay: function (id) { store.remove('payment', id); },
+
       /** Has the client said it's right (or a day gone by)? Then the firm has it, or is about to. */
       isFinal: function (inv) {
         if (!inv || inv.status !== 'sent') return false;
@@ -277,7 +305,7 @@
         if (!inv || inv.deleted || inv.status !== 'sent' || inv.data.cancelled) return false;
         const d = inv.data, at = stamp();
         S.invoices[id] = { id: id, number: inv.number, status: 'draft', at: at, undo: replacing(inv),
-          data: { customerId: d.customerId, customer: d.customer, date: d.date, ref: d.ref, lines: d.lines,
+          data: { customerId: d.customerId, customer: d.customer, date: d.date, ref: d.ref, lines: d.lines, credit: d.credit,
             was: { number: inv.number, sentAt: inv.sentAt, holdUntil: inv.holdUntil, collectedAt: inv.collectedAt, final: store.isFinal(inv), data: d } } };
         changed('invoice:' + id, at);
         return true;

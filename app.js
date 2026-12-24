@@ -173,22 +173,31 @@
 
   // ------------------------------------------------------------------ home, and every invoice
 
-  let find = '';
+  let find = '', which = 'all';                     // which: 'all', 'open' (not paid yet) or 'late'
   function screenHome(inPlace) {
     current = 'home';
-    const b = store.setting('business'), all = store.invoices();
-    const list = h('div');
+    const b = store.setting('business'), all = store.invoices(), stands = store.standings();
+    const open = [], late = [];
+    all.forEach(function (i) { if (i.status !== 'sent') return; const m = stands(i); if (m.open) open.push(i); if (m.overdue) late.push(i); });
+    const owed = function (some) { return TS.money(some.reduce(function (a, i) { return a + stands(i).left; }, 0)); };
+    if (which === 'late' && !late.length || !open.length) which = 'all';
+    const list = h('div'), tabs = h('div');
+    function drawTabs() {
+      tabs.replaceChildren.apply(tabs, open.length ? [
+        UI.seg('Which invoices', [['all', 'All'], ['open', 'Not paid'], late.length ? ['late', 'Overdue'] : null].filter(Boolean), which, function (w) { which = w; shown = 40; drawTabs(); fill(); }),
+        h('p', { class: 'muted small gap' }, owed(open) + ' still to come in' + (late.length ? ', ' + owed(late) + ' of it overdue.' : '.'))] : []);
+    }
     function fill() {
-      const q = find.trim().toLowerCase();
-      const some = q ? all.filter(function (i) {
-        return [i.number, i.data.customer && i.data.customer.name, i.data.ref].concat((i.data.lines || []).map(function (l) { return l.desc; }))
+      const q = find.trim().toLowerCase(), from = which === 'open' ? open : which === 'late' ? late : all;
+      const some = q ? from.filter(function (i) {
+        return [i.number, i.data.customer && i.data.customer.name, i.data.ref, i.data.credit && i.data.credit.number].concat((i.data.lines || []).map(function (l) { return l.desc; }))
           .join(' ').toLowerCase().indexOf(q) >= 0;
-      }) : all;
-      list.replaceChildren(some.length ? months(some, q ? 200 : shown) : h('p', { class: 'muted' }, all.length ? 'Nothing matches that.' : 'Your invoices will be listed here.'));
+      }) : from;
+      list.replaceChildren(some.length ? months(some, q ? 200 : shown, stands) : h('p', { class: 'muted' }, all.length ? 'Nothing matches that.' : 'Your invoices will be listed here.'));
       if (!q && some.length > shown) list.append(h('button', { class: 'btn plain', onclick: function () { shown += 100; fill(); } }, 'Show older invoices'));
     }
     let shown = 40;
-    fill();
+    drawTabs(); fill();
     (inPlace ? showInPlace : show)(
       visitingBar(),
       UI.bar(b.name || (store.account && store.account.name) || 'Invoices', { sub: 'Invoices', right: h('button', { class: 'iconbtn', onclick: screenAccount }, 'Account') }),
@@ -199,10 +208,10 @@
       h('div', { class: 'card' },
         h('h2', null, 'Your invoices'),
         all.length > 8 ? h('input', { class: 'search', type: 'search', value: find, placeholder: 'Search by customer, number or job', 'aria-label': 'Search invoices', oninput: function (e) { find = e.target.value; fill(); } }) : null,
-        list));
+        tabs, list));
   }
 
-  function months(list, most) {
+  function months(list, most, stands) {
     const out = h('div');
     let month = '', ul = null;
     list.slice(0, most).forEach(function (inv) {
@@ -216,21 +225,24 @@
       const sent = inv.status === 'sent';
       ul.append(h('li', null, h('button', { onclick: function () { sent ? screenSent(inv.id) : edit(inv.id); } },
         h('span', null, h('span', { class: 'who' }, (inv.data.customer && inv.data.customer.name) || 'No customer yet'), h('br'),
-          h('span', { class: 'muted small' }, [inv.number, TS.ukDate(day)].filter(Boolean).join(' · ') + ' '), pill(inv)),
+          h('span', { class: 'muted small' }, [inv.number, TS.ukDate(day)].filter(Boolean).join(' · ') + ' '), pill(inv, stands(inv))),
         h('span', { class: 'amt' }, TS.money(dueOf(inv))))));
     });
     return out;
   }
   function dueOf(inv) {
     if (inv.data.cancelled) return 0;
-    return inv.data.totals ? inv.data.totals.due : TS.calc(inv.data.lines, forSums(inv.data.customer), store.config()).due;
+    const due = inv.data.totals ? inv.data.totals.due : TS.calc(inv.data.lines, basis(inv.data).customer || forSums(inv.data.customer), basis(inv.data).cfg).due;
+    return inv.data.credit ? -due : due;
   }
-  function pill(inv) {
+  function pill(inv, m) {
     if (inv.status !== 'sent') return h('span', { class: 'pill warn' }, inv.data.was ? 'Changed, not sent again yet' : 'Not sent');
     if (inv.data.cancelled) return h('span', { class: 'pill' }, 'Cancelled');
     if (!store.isFinal(inv)) return h('span', { class: 'pill warn' }, 'Did it send?');
     if (store.isWaiting(inv)) return h('span', { class: 'pill warn' }, 'Waiting for internet');
-    return null;
+    if (m.state === 'credit') return h('span', { class: 'pill' }, 'Credit note for ' + inv.data.credit.number);
+    if (m.overdue) return h('span', { class: 'pill warn' }, m.state === 'part' ? 'Overdue, part paid' : 'Overdue');
+    return h('span', { class: m.state === 'paid' ? 'pill good' : 'pill' }, { unpaid: 'Not paid', part: 'Part paid', paid: 'Paid', credited: 'Credited', bad: 'Bad debt' }[m.state]);
   }
 
   function statusBanner() {
@@ -290,13 +302,22 @@
     editing.id = store.moved[editing.id]; editing.number = ''; delete editing.data.was;
     keep();
   }
+  /** Who it is to, and the VAT and CIS it goes by. A credit note takes both from the invoice it is for, as they were then. */
+  function basis(d) {
+    const cfg = store.config(), of = d.credit && store.invoice(d.credit.of);
+    if (!of) return { customer: forSums(store.get('customer', d.customerId)), cfg: cfg };
+    const as = of.data.was ? of.data.was.data : of.data;
+    return { customer: as.customer, cfg: Object.assign(cfg, { vat: (as.config || cfg).vat, cis: (as.config || cfg).cis }) };
+  }
+  const kind = function (d) { return d.credit ? 'credit note' : 'invoice'; };
+  const named = function (inv) { return (inv.data.credit ? 'Credit note ' : 'Invoice ') + inv.number; };
   /** Reopened, but nothing typed on it is different. */
   function sameAsSent(e) {
     const flat = function (v) {   // whatever order the server keeps things in
       return Array.isArray(v) ? v.map(flat) : v && typeof v === 'object' ? Object.keys(v).sort().filter(function (k) { return v[k] != null; }).map(function (k) { return [k, flat(v[k])]; }) : v;
     };
-    const typed = function (d, customer) { return JSON.stringify(flat([customer, d.date, String(d.ref || '').trim(), plainLines(d.lines)])); };
-    return typed(e.data, forSums(store.get('customer', e.data.customerId))) === typed(e.data.was.data, e.data.was.data.customer);
+    const typed = function (d, customer) { return JSON.stringify(flat([customer, d.date, String(d.ref || '').trim(), plainLines(d.lines), d.credit])); };
+    return typed(e.data, basis(e.data).customer) === typed(e.data.was.data, e.data.was.data.customer);
   }
   /** "Change it", on an invoice that was sent. */
   function change(id) {
@@ -314,6 +335,16 @@
       id: TS.uid(), desc: item ? item.name : '', qty: '1', price: item && item.price ? (item.price / 100).toFixed(2) : '',
       kind: item && item.kind === 'materials' ? 'materials' : 'labour', vatRate: item && item.vatRate != null ? item.vatRate : 20,
     };
+  }
+  /** A credit note for an invoice, starting with everything on it: they take out what isn't being credited. */
+  function newCredit(id) {
+    const of = store.invoice(id);
+    editing = { id: TS.uid(), number: '', status: 'draft', data: {
+      customerId: of.data.customerId, date: TS.today(), ref: of.data.ref || '', credit: { of: id, number: of.number, date: of.data.date, reason: '' },
+      lines: of.data.lines.map(function (l) { return Object.assign({}, l, { id: TS.uid() }); }),
+    } };
+    keep();
+    screenInvoice();
   }
   function newInvoice(from) {
     const cu = from && from.data.customer && store.get('customer', from.data.customer.id);
@@ -345,22 +376,22 @@
 
   function screenInvoice(errors, inPlace) {
     current = 'invoice'; notice = '';
-    const e = editing, d = e.data, cfg = store.config();
-    const customer = store.get('customer', d.customerId), rules = TS.rulesFor(forSums(customer), cfg);
+    const e = editing, d = e.data, by = basis(d), cfg = by.cfg, credit = d.credit, word = kind(d);
+    const customer = credit ? by.customer : store.get('customer', d.customerId), rules = TS.rulesFor(by.customer, cfg);
     const totalsBox = h('div', { class: 'totals' });
-    const sendBtn = h('button', { class: 'btn big', onclick: function () { send(); } }, 'Send invoice');
+    const sendBtn = h('button', { class: 'btn big', onclick: function () { send(); } }, 'Send ' + word);
 
     function refresh() {
-      const t = TS.calc(d.lines, forSums(customer), cfg), rows = [];
+      const t = TS.calc(d.lines, credit ? customer : forSums(customer), cfg), rows = [];
       const row = function (a, b, c) { rows.push(h('div', { class: c || '' }, h('span', null, a), h('span', null, b))); };
       if (t.vatReg || t.cisDeduction) row(t.vatReg ? 'Before VAT' : 'Subtotal', TS.money(t.net));
       if (t.vatReg && !t.drc) t.vatByRate.forEach(function (v) { row('VAT ' + v.rate + '%', TS.money(v.vat)); });
-      if (t.drc) row('No VAT added: reverse charge', TS.money(t.vatReverse), 'grey');
+      if (t.drc) row(credit ? 'No VAT credited: reverse charge' : 'No VAT added: reverse charge', TS.money(t.vatReverse), 'grey');
       if (t.cisOn && t.cisDeduction) row('CIS taken off (' + t.cisRate + '% of labour)', '-' + TS.money(t.cisDeduction));
       if (t.cisOn && !t.cisRate) row('No CIS taken off (gross payment)', '', 'grey');
-      row('They pay', TS.money(t.due), 'due');
+      row(credit ? 'Taken off ' + credit.number : 'They pay', TS.money(t.due), 'due');
       totalsBox.replaceChildren.apply(totalsBox, rows);
-      sendBtn.textContent = t.due > 0 ? 'Send invoice  ·  ' + TS.money(t.due) : 'Send invoice';
+      sendBtn.textContent = 'Send ' + word + (t.due > 0 ? '  ·  ' + TS.money(t.due) : '');
     }
     const again = function () { keep(); screenInvoice(null, true); };
     const setLine = function (line, f, v) { line[f] = v; keep(); refresh(); };
@@ -386,22 +417,25 @@
 
     (inPlace ? showInPlace : show)(
       visitingBar(),
-      UI.bar(e.number ? 'Invoice ' + e.number : 'New invoice', { back: function () { putAway(); screenHome(); } }),
+      UI.bar(e.number ? named(e) : 'New ' + word, { sub: credit ? 'For ' + credit.number : '', back: function () { putAway(); screenHome(); } }),
       UI.errors(errors, 'Nearly there:'),
       d.was ? h('div', { class: 'banner' }, h('b', null, 'You\'re ' + (d.was.final ? 'amending ' : 'changing ') + e.number + '. '), 'Send it again when it\'s right: it replaces the first one' + (d.was.final ? ', and says so' + firmGets('. ' + firm + ' will be told') : '') + '. If it\'s your own details that are wrong, put them right under Account first. ',
         h('button', { class: 'iconbtn', onclick: function () { settle(); const id = e.id; editing = null; localStorage.removeItem(editKey()); store.putBack(id); screenSent(id); } }, 'Leave it as it was')) : null,
-      customerCard(customer, cfg, again),
+      credit && !d.was ? h('div', { class: 'banner' }, 'This takes money off ' + credit.number + '. To take all of it off, leave everything as it is. To take some off, change the amounts to what you\'re taking off.') : null,
+      credit ? h('div', { class: 'card' }, h('h2', null, 'Who is it for?'), h('div', { class: 'chosen' }, h('div', null, h('b', null, customer.name), customer.address ? h('small', null, customer.address) : null)),
+        h('div', { class: 'gap' }, UI.field('Why are you taking it off?', h('input', { value: credit.reason, placeholder: 'Like: charged for too many hours', maxlength: 200, autocapitalize: 'sentences', oninput: function (ev) { credit.reason = ev.target.value; keep(); } }), 'It goes on the credit note.')))
+        : customerCard(customer, cfg, again),
       h('div', { class: 'card' }, h('h2', null, 'What is it for?'), words, lines,
-        h('div', { class: 'quick' }, items.map(function (it) { return h('button', { onclick: function () { addLine(it); } }, '＋ ' + it.name); }),
+        credit ? null : h('div', { class: 'quick' }, items.map(function (it) { return h('button', { onclick: function () { addLine(it); } }, '＋ ' + it.name); }),
           h('button', { onclick: function () { addLine(null); } }, '＋ Another line'))),
       h('div', { class: 'card' }, totalsBox),
       h('div', { class: 'card pair' },
-        UI.field('Invoice date', h('input', { type: 'date', value: d.date, onchange: function (ev) { d.date = ev.target.value; keep(); } })),
+        UI.field(credit ? 'Credit note date' : 'Invoice date', h('input', { type: 'date', value: d.date, onchange: function (ev) { d.date = ev.target.value; keep(); } })),
         UI.field('Their order or job number', h('input', { value: d.ref || '', placeholder: 'If they gave you one', maxlength: 60, oninput: function (ev) { d.ref = ev.target.value; keep(); } }))),
       h('div', { class: 'row' },
         h('button', { class: 'btn light', onclick: function () { const p = finish(); if (p) screenPreview(p); } }, 'Preview'),
-        d.was && d.was.final ? h('button', { class: 'btn light', onclick: function () { settle(); if (e.data.was) cancel(e.id); else screenInvoice(null, true); } }, 'Cancel invoice')
-          : h('button', { class: 'btn light', onclick: function () { if (hasWords(e) && !confirm(d.was ? 'Throw ' + e.number + ' away? Only do this if your customer never got it.' : 'Throw this invoice away?')) return; settle(); const id = e.id; editing = null; localStorage.removeItem(editKey()); store.removeInvoice(id); screenHome(); } }, 'Throw away')),
+        d.was && d.was.final ? h('button', { class: 'btn light', onclick: function () { settle(); if (e.data.was) screenCancel(e.id); else screenInvoice(null, true); } }, 'Cancel ' + word)
+          : h('button', { class: 'btn light', onclick: function () { if (hasWords(e) && !confirm(d.was ? 'Throw ' + e.number + ' away? Only do this if your customer never got it.' : 'Throw this ' + word + ' away?')) return; settle(); const id = e.id; editing = null; localStorage.removeItem(editKey()); store.removeInvoice(id); screenHome(); } }, 'Throw away')),
       h('div', { class: 'sendbar' }, sendBtn));
     refresh();
 
@@ -459,26 +493,38 @@
   /** Checks the invoice, gives it its number and fixes its details as they are now. Null if something is missing. */
   function finish() {
     settle();
-    const e = editing, cfg = store.config(), cu = store.get('customer', e.data.customerId);
-    const customer = forSums(cu);
+    const e = editing, by = basis(e.data), cfg = by.cfg, customer = by.customer, credit = e.data.credit, cu = credit ? null : store.get('customer', e.data.customerId);
     const problems = TS.problems(Object.assign({}, e.data, { customer: customer }), cfg);
+    if (credit) problems.push.apply(problems, creditProblems(e));
     if (cu && cfg.cis.registered && cu.cis == null) problems.push('Say whether ' + cu.name + ' takes CIS off what they pay you.');
     if (problems.length) { screenInvoice(problems); return null; }
     // Another phone may have used this number in the meantime.
     const others = store.invoices().filter(function (i) { return i.id !== e.id; });
-    if (!e.number || others.some(function (i) { return i.number === e.number; })) e.number = TS.nextNumber(store.setting('numbering'), others);
-    const days = Math.max(0, Math.round(Number(store.setting('terms').days) || 0));
+    if (!e.number || others.some(function (i) { return i.number === e.number; })) e.number = TS.nextNumber(credit ? { prefix: 'CN-', next: 1 } : store.setting('numbering'), others);
+    const days = credit ? 0 : Math.max(0, Math.round(Number(store.setting('terms').days) || 0));
     const lines = plainLines(e.data.lines);
     const t = TS.calc(lines, customer, cfg);
     const config = JSON.parse(JSON.stringify(cfg)); delete config.logo;
     keep();
     return { id: e.id, number: e.number, status: 'draft', data: {
-      customerId: cu.id, customer: customer, date: e.data.date, dueDate: TS.addDays(e.data.date, days), terms: days, ref: String(e.data.ref || '').trim(),
+      customerId: e.data.customerId, customer: customer, date: e.data.date, dueDate: TS.addDays(e.data.date, days), terms: days, ref: String(e.data.ref || '').trim(),
       lines: lines, config: config, madeAt: new Date().toISOString(),
       totals: { net: t.net, vat: t.vatCharged, vatReverse: t.vatReverse, total: t.total, cis: t.cisDeduction, cisRate: t.cisRate, labour: t.labour, materials: t.materials,
         due: t.due, vatReg: t.vatReg, cisOn: t.cisOn, drc: t.drc },
-      amends: amends(e.data.was),
+      amends: amends(e.data.was), credit: credit ? Object.assign({}, credit, { reason: credit.reason.trim() }) : undefined,
     } };
+  }
+  /** What is wrong with a credit note, besides what could be wrong with any invoice. */
+  function creditProblems(e) {
+    const credit = e.data.credit, of = store.invoice(credit.of), out = [];
+    if (!String(credit.reason || '').trim()) out.push('Say why you\'re taking it off.');
+    if (!of || of.status !== 'sent' || of.data.cancelled) return out.concat(credit.number + ' is cancelled or being changed, so it can\'t have a credit note.');
+    const t = TS.calc(e.data.lines, basis(e.data).customer, basis(e.data).cfg), before = store.standing(of).credits.filter(function (c) { return c.id !== e.id; });
+    const most = function (f) { return before.reduce(function (a, c) { return a - c.data.totals[f]; }, of.data.totals[f]); };
+    if (t.total > most('total') || t.due > most('due')) {
+      out.push('That\'s more than ' + credit.number + ' was for' + (before.length ? ', less what you\'ve already taken off' : '') + '. The most you can take off is ' + TS.money(Math.max(0, most('due'))) + '.');
+    }
+    return out;
   }
 
   async function send(ready) {
@@ -492,7 +538,7 @@
   /** 'shared', 'cancelled', or 'saved' where there is no Share sheet (most computers). */
   async function sharePdf(inv) {
     const file = new File([store.pdf(inv)], TS.pdfFileName(store.printable(inv)), { type: 'application/pdf' });
-    const data = { files: [file], title: 'Invoice ' + inv.number };
+    const data = { files: [file], title: named(inv) };
     if (navigator.canShare && navigator.canShare(data)) {
       try { await navigator.share(data); return 'shared'; }
       catch (err) { if (err && err.name === 'AbortError') return 'cancelled'; }
@@ -514,8 +560,8 @@
   function screenPreview(inv) {
     current = 'preview';
     const pages = TS.invoicePages(store.printable(inv), store.configFor(inv)), box = h('div', { class: 'pages' });
-    show(visitingBar(), UI.bar('Invoice ' + inv.number, { back: function () { screenInvoice(); } }), box,
-      h('div', { class: 'sendbar' }, h('button', { class: 'btn big', onclick: function () { send(inv); } }, 'Send invoice  ·  ' + TS.money(inv.data.totals.due)),
+    show(visitingBar(), UI.bar(named(inv), { back: function () { screenInvoice(); } }), box,
+      h('div', { class: 'sendbar' }, h('button', { class: 'btn big', onclick: function () { send(inv); } }, 'Send ' + kind(inv.data) + '  ·  ' + TS.money(inv.data.totals.due)),
         h('button', { class: 'btn plain', onclick: function () { markSent(inv, true); } }, 'I\'ve already sent it: mark as sent')));
     paint(box, pages);
   }
@@ -526,7 +572,7 @@
 
   function screenDidYou(inv) {
     current = 'didyou';
-    show(UI.bar('Invoice ' + inv.number, { back: function () { screenInvoice(); } }),
+    show(UI.bar(named(inv), { back: function () { screenInvoice(); } }),
       h('div', { class: 'card' }, h('p', null, h('b', null, 'The PDF is in your downloads.')), h('p', { class: 'muted' }, 'Send it to ' + inv.data.customer.name + ' by email or message, then tap the button.')),
       h('button', { class: 'btn big', onclick: function () { markSent(inv, true); } }, 'I\'ve sent it'),
       h('button', { class: 'btn plain', onclick: function () { putAway(); screenHome(); } }, 'Not yet: keep it for later'));
@@ -534,14 +580,22 @@
 
   const theyPay = function (inv) { return inv.number + ' to ' + inv.data.customer.name + ' for ' + TS.money(inv.data.totals.due); };
   const firmGets = function (words) { return store.account && store.account.copies ? words : ''; };
+  /** Does the firm only get this client's invoices once they're paid? They chose it when they set the client up. */
+  const oncePaid = function () { return !!store.account && store.account.copiesWhen === 'paid'; };
+  /** Is this one still to be paid before the firm gets it? A credit note goes with its invoice. */
+  function heldBack(inv) {
+    const of = inv.data.credit ? store.invoice(inv.data.credit.of) : inv;
+    return oncePaid() && !inv.collectedAt && !inv.data.cancelled && !!of && of.status === 'sent' && !of.collectedAt && !store.standing(of).settled;
+  }
   /** "Yes, confirm": the client says it has gone and it's right. Only then does the firm get its copy. */
   function confirmBox(inv) {
-    return [h('button', { class: 'btn big', onclick: function () { confirmed(inv.id); } }, 'Yes, confirm invoice'),
-      h('p', { class: 'muted small centre' }, firmGets(firm + ' then get their copy. ') + 'If you don\'t, it\'s confirmed for you at ' + UI.until(store.confirmsAt(inv)) + '.')];
+    return [h('button', { class: 'btn big', onclick: function () { confirmed(inv.id); } }, 'Yes, confirm ' + kind(inv.data)),
+      h('p', { class: 'muted small centre' }, firmGets(!heldBack(inv) ? firm + ' then get their copy. ' : inv.data.credit ? firm + ' get their copy with the invoice. ' : firm + ' get their copy once it\'s been paid. ') + 'If you don\'t, it\'s confirmed for you at ' + UI.until(store.confirmsAt(inv)) + '.')];
   }
   function confirmed(id) {
     store.confirm(id);
-    notice = store.invoice(id).number + ' is confirmed.' + firmGets(' ' + firm + ' will get their copy.');
+    const inv = store.invoice(id);
+    notice = inv.number + ' is confirmed.' + firmGets(' ' + firm + ' will get their copy' + (!heldBack(inv) ? '.' : inv.data.credit ? ' with the invoice.' : ' once you mark it as paid.'));
     screenHome();
     store.sync();
   }
@@ -564,30 +618,109 @@
     if (!inv) return screenHome();
     if (inv.status !== 'sent') return edit(id);
     current = 'sent:' + id; notice = '';
-    const d = inv.data, t = d.totals, final = store.isFinal(inv), gone = d.cancelled, box = h('div', { class: 'pages' });
+    const d = inv.data, t = d.totals, final = store.isFinal(inv), gone = d.cancelled, credit = d.credit, m = store.standing(inv), box = h('div', { class: 'pages' });
+    const fixed = m.credits.length > 0;   // a credit note says what this one was for, so it has to stay as it is
     (inPlace ? showInPlace : show)(visitingBar(), UI.bar(inv.number, { sub: d.customer.name, back: function () { screenHome(); } }),
-      gone ? h('div', { class: 'banner' }, h('b', null, 'Cancelled ' + TS.ukDate(gone) + '. '), 'If ' + d.customer.name + ' has this invoice, tell them, or send them this cancelled copy.') : null,
+      gone ? h('div', { class: 'banner' }, h('b', null, 'Cancelled ' + TS.ukDate(gone) + '. '), 'If ' + d.customer.name + ' has this ' + kind(d) + ', tell them, or send them this cancelled copy.') : null,
       final ? null : h('div', { class: 'card' }, h('h2', null, 'Did it send OK?'), confirmBox(inv)),
+      gone || credit ? null : paymentCard(inv, m, final),
       h('div', { class: 'card' }, h('dl', { class: 'kv' },
-        UI.kv('They pay', TS.money(gone ? 0 : t.due)), UI.kv('Invoice date', TS.ukDate(d.date)), UI.kv('Payment due', TS.ukDate(d.dueDate)), UI.kv('Sent', UI.when(inv.sentAt)),
+        credit ? [UI.kv('Credit note for', h('button', { class: 'link', onclick: function () { screenSent(credit.of); } }, credit.number)), UI.kv('Why', credit.reason), UI.kv('Takes off', TS.money(gone ? 0 : t.due)), UI.kv('Credit note date', TS.ukDate(d.date))]
+          : [UI.kv('They pay', TS.money(gone ? 0 : t.due)), UI.kv('Invoice date', TS.ukDate(d.date)), UI.kv('Payment due', TS.ukDate(d.dueDate))], UI.kv('Sent', UI.when(inv.sentAt)),
         d.amends && !gone ? UI.kv('Amended', 'Replaces the one sent ' + TS.ukDate(d.amends.sent)) : null,
         store.isWaiting(inv) ? UI.kv('Saved to your account', 'Waiting for internet') : null,
-        firmGets('yes') ? UI.kv(firm, inv.collectedAt ? (gone ? 'Know it\'s cancelled' : 'Has a copy') : !final ? 'Gets a copy once it\'s confirmed' : gone ? 'Will be told' : 'Copy on its way') : null)),
-      h('div', { class: gone ? 'row' : 'row three' },
+        firmGets('yes') ? UI.kv(firm, inv.collectedAt ? (gone ? 'Know it\'s cancelled' : 'Has a copy') : gone ? 'Will be told' : heldBack(inv) ? (credit ? 'Gets a copy with the invoice' : 'Gets a copy once it\'s paid') : !final ? 'Gets a copy once it\'s confirmed' : 'Copy on its way') : null)),
+      h('div', { class: gone || credit || fixed ? 'row' : 'row three' },
         h('button', { class: 'btn light', onclick: function () { sharePdf(inv); } }, 'Send again'),
-        gone ? null : h('button', { class: 'btn light', onclick: function () { change(id); } }, final ? 'Amend' : 'Change it'),
-        h('button', { class: 'btn light', onclick: function () { newInvoice(inv); } }, 'Copy to new')),
+        gone || fixed ? null : h('button', { class: 'btn light', onclick: function () { change(id); } }, final ? 'Amend' : 'Change it'),
+        credit ? null : h('button', { class: 'btn light', onclick: function () { newInvoice(inv); } }, 'Copy to new')),
       box,
-      gone || !final ? null : h('button', { class: 'btn plain', onclick: function () { cancel(id); } }, 'Cancel this invoice'));
+      gone || !final ? null : [
+        credit || m.credited >= m.due ? null : h('button', { class: 'btn plain', onclick: function () { newCredit(id); } }, 'Take money off with a credit note'),
+        fixed ? h('p', { class: 'muted small centre' }, 'It has a credit note, so it can\'t be amended or cancelled. If the credit note is wrong, cancel that first.')
+          : h('button', { class: 'btn plain', onclick: function () { screenCancel(id); } }, 'Cancel this ' + kind(d))]);
     paint(box, TS.invoicePages(store.printable(inv), store.configFor(inv)));
   }
-  function cancel(id) {
-    const inv = store.invoice(id), number = inv.number;
-    if (!confirm('Cancel ' + number + '? It stays in your list, marked cancelled.' + firmGets(' ' + firm + ' will be told.') + ' If your customer has it, tell them too.')) return;
-    if (editing && editing.id === id) { editing = null; localStorage.removeItem(editKey()); store.putBack(id); }
-    store.cancel(id);
-    store.sync();
-    screenSent(id);
+
+  // ------------------------------------------------------------------ paid, not paid, or never going to be
+
+  function paymentCard(inv, m, final) {
+    const who = inv.data.customer.name;
+    const says = m.state === 'paid' ? ['good', 'Paid' + (m.last ? ' ' + TS.ukDate(m.last) : '')] : m.state === 'credited' ? ['', 'Nothing to pay: credited in full']
+      : m.state === 'bad' ? ['', 'Bad debt since ' + TS.ukDate(m.bad)] : [m.overdue ? 'warn' : '', (m.state === 'part' ? 'Part paid. ' : 'Not paid yet. ') + (m.overdue ? 'It was due ' : 'It\'s due ') + TS.ukDate(inv.data.dueDate)];
+    const rows = m.credits.map(function (c) { return UI.kv(h('button', { class: 'link', onclick: function () { screenSent(c.id); } }, c.number), '-' + TS.money(c.data.totals.due)); })
+      .concat(m.payments.filter(function (p) { return p.type !== 'bad'; }).map(function (p) {
+        const back = p.type === 'refund';
+        return UI.kv((back ? 'You paid back ' : 'They paid ') + TS.ukDate(p.on), h('span', null, TS.money(p.amount) + ' ', h('button', { class: 'link small', 'aria-label': 'Remove the payment of ' + TS.money(p.amount), onclick: function () {
+          if (!confirm('Remove this ' + (back ? 'refund' : 'payment') + ' of ' + TS.money(p.amount) + '? Only do this if it was put in by mistake.')) return;
+          store.unpay(p.id); screenSent(inv.id, true);
+        } }, 'Remove')));
+      }));
+    if (rows.length && m.left) rows.push(UI.kv(m.state === 'bad' ? 'Not going to be paid' : 'Left to pay', TS.money(m.left)));
+    if (m.owe) rows.push(UI.kv('You owe them', TS.money(m.owe)));
+    const pay = function (words) { return h('button', { class: 'btn light', onclick: function () { screenPay(inv.id); } }, words); };
+    return h('div', { class: 'card' }, h('h2', null, 'Payment'), h('p', null, h('span', { class: 'state ' + says[0] }, says[1])),
+      rows.length ? h('dl', { class: 'kv' }, rows) : null,
+      m.state === 'bad' ? h('div', { class: 'row' }, pay('They\'ve paid after all'), h('button', { class: 'btn light', onclick: function () { store.unpay('bad-' + inv.id); screenSent(inv.id, true); } }, 'Still owed'))
+        : m.open ? h('div', { class: 'row' }, pay('They\'ve paid'), final ? h('button', { class: 'btn light', onclick: function () { screenBad(inv.id); } }, 'Won\'t be paid') : null)
+          : m.owe ? h('button', { class: 'btn light', onclick: function () { screenPay(inv.id, true); } }, 'I\'ve paid ' + who + ' back') : null,
+      m.open && oncePaid() && !inv.collectedAt ? h('p', { class: 'muted small gap' }, firmGets('Remember to say when it\'s paid: ' + firm + ' don\'t get their copy until then.')) : null);
+  }
+
+  /** How much came in, and when. All of it, today, unless they say otherwise. */
+  function screenPay(id, refund) {
+    const inv = store.invoice(id);
+    if (!inv || inv.status !== 'sent') return screenHome();
+    const m = store.standing(inv), most = refund ? m.owe : m.left, o = { amount: (most / 100).toFixed(2), on: TS.today() };
+    form(refund ? 'Money paid back' : 'They\'ve paid', function () { screenSent(id); }, function () {
+      return h('div', { class: 'card' }, h('p', null, h('b', null, inv.data.customer.name), ' · ' + inv.number + ' · ' + TS.money(most) + (refund ? ' to pay back' : ' to pay')),
+        UI.field(refund ? 'How much did you pay back?' : 'How much did they pay?', h('div', { class: 'money' }, input(o, 'amount', { inputmode: 'decimal', onfocus: function (e) { e.target.select(); } })),
+          refund ? '' : 'If it\'s only part of it, put what they\'ve paid so far. You can add the rest later.'),
+        UI.field('When?', input(o, 'on', { type: 'date', max: TS.today() })));
+    }, function () {
+      const amount = TS.toPence(o.amount), left = store.standing(inv)[refund ? 'owe' : 'left'];
+      if (amount == null || amount <= 0) return 'Type the amount, like 250 or 99.50.';
+      if (amount > left) return 'That\'s more than the ' + TS.money(left) + (refund ? ' you owe them.' : ' left to pay. Check the amount. If they really paid too much, put ' + TS.money(left) + '.');
+      if (!/^20\d\d-\d\d-\d\d$/.test(o.on)) return 'Choose the day it was paid.';
+      if (o.on > TS.today()) return 'That day hasn\'t come yet. Choose the day it was paid.';
+      store.pay(inv, refund ? 'refund' : 'paid', o.on, amount);
+    });
+  }
+
+  /** Given up on: the invoice stands, and the firm deals with the tax. */
+  function screenBad(id) {
+    const inv = store.invoice(id);
+    if (!inv || inv.status !== 'sent') return screenHome();
+    const m = store.standing(inv), back = function () { screenSent(id); };
+    current = 'bad';
+    show(visitingBar(), UI.bar('Won\'t be paid', { sub: inv.number, back: back }),
+      h('div', { class: 'card' }, h('p', null, 'Mark ' + inv.number + ' as a bad debt if you\'ve given up on the ' + TS.money(m.left) + ' ' + inv.data.customer.name + ' owes you.'),
+        h('p', { class: 'muted' }, 'It stays in your list, because you did the work. ' + firmGets(firm + (oncePaid() && !m.received && !inv.collectedAt ? ' only count what you\'ve been paid, so there\'s no tax on it.' : ' will be told, and will sort out the tax.')) + ' If they pay later, you can still say so.'),
+        inv.data.dueDate > TS.today() ? h('p', { class: 'muted' }, 'It isn\'t due until ' + TS.ukDate(inv.data.dueDate) + '.') : null),
+      h('button', { class: 'btn', onclick: function () { store.pay(inv, 'bad', TS.today()); back(); } }, 'Mark as a bad debt'),
+      h('button', { class: 'btn plain', onclick: back }, 'Not yet: they still owe it'));
+  }
+
+  // ------------------------------------------------------------------ cancelling
+
+  /** Why? A sale nobody has paid for is still a sale, so cancelling is only for one that was wrong. */
+  function screenCancel(id) {
+    const inv = store.invoice(id), wasEditing = !!editing && editing.id === id;
+    if (!inv) return screenHome();
+    /** Not being amended after all: back to how it was sent. */
+    const drop = function () { if (editing && editing.id === id) { editing = null; localStorage.removeItem(editKey()); store.putBack(id); } };
+    const as = inv.data.was ? inv.data.was.data : inv.data, number = inv.number || (inv.data.was || {}).number, who = as.customer.name;
+    const m = store.standing({ id: id, data: as }), told = firmGets(' ' + firm + ' will be told.');
+    const choice = function (words, detail, go) { return h('li', null, h('button', { onclick: function () { drop(); go(); } }, h('span', null, h('span', { class: 'who' }, words), h('br'), h('span', { class: 'muted small' }, detail)), h('span', { class: 'muted' }, '›'))); };
+    const wrong = choice('It was wrong, or a mistake', 'It\'s cancelled now. It stays in your list, marked cancelled.' + told + ' If ' + who + ' has it, tell them too.', function () { store.cancel(id); store.sync(); screenSent(id); });
+    current = 'cancel';
+    show(visitingBar(), UI.bar('Cancel ' + number, { sub: who, back: function () { if (wasEditing && editing) screenInvoice(); else screenSent(id); } }),
+      as.credit ? h('div', { class: 'card' }, h('ul', { class: 'list' }, wrong))
+        : [m.received ? h('div', { class: 'banner' }, h('b', null, who + ' has paid ' + TS.money(m.received) + ' towards it. '), 'So it can\'t just be cancelled: send a credit note for what you\'re taking off. If the payment was a mistake, go back and remove it first.') : null,
+          h('div', { class: 'card' }, h('h2', null, 'Why?'), h('ul', { class: 'list' }, m.received ? null : wrong,
+            m.open ? choice('They haven\'t paid', 'Don\'t cancel it: mark it as a bad debt if you\'ve given up on it.', function () { screenBad(id); }) : null,
+            choice('I\'m taking some or all of it off', 'Send a credit note.' + (as.totals.vatReg ? ' Best if ' + who + ' may have used the invoice for their VAT.' : ''), function () { newCredit(id); })))],
+      h('button', { class: 'btn plain', onclick: function () { drop(); screenSent(id); } }, 'Don\'t cancel it'));
   }
 
   // ------------------------------------------------------------------ the account page

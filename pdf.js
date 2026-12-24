@@ -180,7 +180,8 @@
     const accent = toRgb(look.colour);
     const strong = light(accent) ? mix(accent, INK, 0.55) : accent;   // a pale colour is darkened where it is used for words
     const tint = style === 'plain' ? WHITE : mix(accent, WHITE, 0.88);
-    const heading = inv.cancelled ? 'CANCELLED' : c.vatReg ? 'VAT INVOICE' : 'INVOICE';
+    const credit = inv.credit;   // a credit note: the same layout, but nothing to pay
+    const heading = inv.cancelled ? 'CANCELLED' : credit ? 'CREDIT NOTE' : c.vatReg ? 'VAT INVOICE' : 'INVOICE';
     const pdf = new Pdf();
     let y, top = 0;
 
@@ -218,7 +219,8 @@
 
     // --- the invoice details, top right
     y = top;
-    const facts = [['Invoice number', inv.number], ['Invoice date', TS.ukDate(inv.date)], ['Payment due', TS.ukDate(inv.dueDate)]];
+    const facts = credit ? [['Credit note number', inv.number], ['Credit note date', TS.ukDate(inv.date)], ['For invoice', credit.number], ['Invoice date', TS.ukDate(credit.date)]]
+      : [['Invoice number', inv.number], ['Invoice date', TS.ukDate(inv.date)], ['Payment due', TS.ukDate(inv.dueDate)]];
     if (inv.ref) facts.push(['Your reference', inv.ref]);
     if (inv.amends) facts.push(['Amended', TS.ukDate(inv.amends.on)], ['Replaces the one sent', TS.ukDate(inv.amends.sent)]);
     if (inv.cancelled) facts.push(['Cancelled', TS.ukDate(inv.cancelled)]);
@@ -231,7 +233,7 @@
 
     // --- who it's for
     y = Math.max(leftEnd, y) + 18;
-    pdf.text(L, y, 'BILL TO', { size: 8, bold: true, color: GREY });
+    pdf.text(L, y, credit ? 'CREDIT TO' : 'BILL TO', { size: 8, bold: true, color: GREY });
     y += 15;
     wrap(inv.customer.name, 11, true, 330).forEach(function (t) { pdf.text(L, y, t, { size: 11, bold: true }); y += 14; });
     wrap(inv.customer.address, 9.5, false, 300).filter(Boolean).forEach(function (t) { pdf.text(L, y, t, { size: 9.5 }); y += 13; });
@@ -262,7 +264,7 @@
       if (y + h <= pdf.H - 60) return;
       pdf.newPage();
       y = 50;
-      pdf.text(L, y, b.name + ' - invoice ' + inv.number + ' (continued)', { size: 9, color: GREY });
+      pdf.text(L, y, b.name + (credit ? ' - credit note ' : ' - invoice ') + inv.number + ' (continued)', { size: 9, color: GREY });
       y += 14;
       if (!plain) header();
     }
@@ -286,11 +288,11 @@
 
     // --- the totals, right hand side
     const totals = [];
-    totals.push([c.vatReg ? 'Total excluding VAT' : 'Invoice total', TS.money(c.net), c.vatReg ? '' : 'bold']);
+    totals.push([c.vatReg ? 'Total excluding VAT' : credit ? 'Total' : 'Invoice total', TS.money(c.net), c.vatReg ? '' : 'bold']);
     if (c.vatReg && !c.drc) c.vatByRate.forEach(function (v) { totals.push(['VAT at ' + v.rate + '%', TS.money(v.vat)]); });
     if (c.drc) c.vatByRate.forEach(function (v) { totals.push(['VAT at ' + v.rate + '% (reverse charge, not added)', TS.money(v.vat), 'grey']); });
     if (c.vatReg) totals.push(['Total', TS.money(c.total), 'bold']);
-    if (c.cisOn && c.cisDeduction) totals.push(['Less CIS deduction at ' + c.cisRate + '% of labour', '-' + TS.money(c.cisDeduction)]);
+    if (c.cisOn && c.cisDeduction) totals.push([(credit ? 'Less CIS not deducted, at ' : 'Less CIS deduction at ') + c.cisRate + '% of labour', '-' + TS.money(c.cisDeduction)]);
 
     room(totals.length * 17 + 60, true);
     y += 22;
@@ -307,12 +309,13 @@
     const dueX = lab - 205, dueOn = style === 'band' ? (light(accent) ? INK : WHITE) : INK;
     if (style === 'plain') { pdf.line(dueX, y, R, y, { color: INK, width: 1 }); pdf.line(dueX, y + 28, R, y + 28, { color: INK, width: 1 }); }
     else pdf.rect(dueX, y, R - dueX, 28, style === 'band' ? accent : tint);
-    pdf.text(lab, y + 18.5, 'AMOUNT DUE', { size: 11, bold: true, align: 'right', color: dueOn });
+    pdf.text(lab, y + 18.5, credit ? 'AMOUNT CREDITED' : 'AMOUNT DUE', { size: 11, bold: true, align: 'right', color: dueOn });
     pdf.text(R - 8, y + 18.5, TS.money(inv.cancelled ? 0 : c.due), { size: 13, bold: true, align: 'right', color: dueOn });
     y += 46;
     if (inv.cancelled) {   // nothing to pay, and no tax to account for
       room(20, true);
-      pdf.text(L, y + 6, 'This invoice was cancelled on ' + TS.ukDate(inv.cancelled) + '. Please don\'t pay it.', { size: 10, bold: true });
+      pdf.text(L, y + 6, credit ? 'This credit note was cancelled on ' + TS.ukDate(inv.cancelled) + '. Invoice ' + credit.number + ' stands as it was.'
+        : 'This invoice was cancelled on ' + TS.ukDate(inv.cancelled) + '. Please don\'t pay it.', { size: 10, bold: true });
       return finished();
     }
 
@@ -325,6 +328,18 @@
       pdf.text(L + 12, y + 18, title, { size: 10, bold: true });
       lines.forEach(function (ln, i) { pdf.text(L + 12, y + 33 + i * 12, ln, { size: 9, color: GREY }); });
       y += h + 10;
+    }
+    if (credit) {
+      note('Credit for invoice ' + credit.number, 'Reason: ' + credit.reason + (/[.!?]$/.test(credit.reason) ? '' : '.') + ' This takes ' + TS.money(c.due) + ' off what is owed for that invoice.');
+      if (c.drc) {
+        note('Reverse charge: the customer accounts for the VAT to HMRC', 'No VAT was charged on that invoice, so none is credited here. ' +
+          'The customer should reduce the VAT they accounted for to HMRC by ' + TS.money(c.vatReverse) + '.');
+      }
+      if (c.cisOn && c.cisRate > 0) {
+        note('Construction Industry Scheme (CIS)', 'This credits labour of ' + TS.money(c.labour) + (c.materials ? ' and materials of ' + TS.money(c.materials) : '') +
+          ', so the CIS deduction at ' + c.cisRate + '% is ' + TS.money(c.cisDeduction) + ' less.');
+      }
+      return finished();
     }
     if (c.drc) {
       note('Reverse charge: Customer to pay the VAT to HMRC',
@@ -385,7 +400,7 @@
    * cfg: {business, vat, cis, bank, template, logo}, as they were when the invoice was made.
    */
   TS.invoicePdf = function (inv, cfg) {
-    return layOut(inv, cfg).bytes({ title: 'Invoice ' + inv.number, author: (cfg.business || {}).name, made: inv.madeAt });
+    return layOut(inv, cfg).bytes({ title: (inv.credit ? 'Credit note ' : 'Invoice ') + inv.number, author: (cfg.business || {}).name, made: inv.madeAt });
   };
   /** The same invoice as pages for TS.paintPage. */
   TS.invoicePages = function (inv, cfg) { return layOut(inv, cfg).pages; };

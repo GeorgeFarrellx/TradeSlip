@@ -79,6 +79,7 @@
     if (c.waiting && !c.collectorAddress) return h('span', { class: 'pill warn' }, c.waiting + ' waiting for an address');
     if (c.waiting) return h('span', { class: 'pill' }, c.waiting + ' on the way');
     if (c.unconfirmed) return h('span', { class: 'pill' }, c.unconfirmed + ' not confirmed yet');
+    if (c.unpaid) return h('span', { class: c.overdue ? 'pill warn' : 'pill' }, c.unpaid + ' not paid yet' + (c.overdue ? ', ' + c.overdue + ' overdue' : ''));
     if (!c.joined) return h('span', { class: 'pill warn' }, c.linkUntil ? 'Hasn\'t signed in yet' : 'Link has run out');
     return h('span', { class: 'pill good' }, 'All filed');
   }
@@ -97,8 +98,21 @@
     return '';
   }
 
+  /** When Invoice Collector gets this client's invoices. Kept in o.when: 'issued' or 'paid'. */
+  function whenField(o) {
+    const el = h('div', { class: 'field' });
+    (function draw() {
+      el.replaceChildren(h('span', null, 'When should Invoice Collector get their invoices?'),
+        UI.seg('When should Invoice Collector get their invoices?', [['issued', 'When they\'re issued'], ['paid', 'When they\'re paid']], o.when, function (w) { o.when = w; draw(); }),
+        h('small', { class: 'hint' }, o.when === 'paid'
+          ? 'For clients whose books and VAT go by what they\'ve been paid. Each one waits here until the client marks it paid in full, so they need to remember to. You can see what\'s waiting, and send any on yourself.'
+          : 'For clients whose books or VAT go by the invoice date. Each one goes once it\'s sent, and Invoice Collector is told later when it\'s paid.'));
+    })();
+    return el;
+  }
+
   function screenAdd() {
-    const o = { name: '', username: '', address: '' };
+    const o = { name: '', username: '', address: '', when: 'issued' };
     const user = box(o, 'username', { autocapitalize: 'none', oninput: function (e) { o.username = e.target.value; user.dataset.mine = '1'; } });
     const addr = box(o, 'address', { autocapitalize: 'none', oninput: function (e) { o.address = e.target.value; addr.dataset.mine = '1'; } });
     const name = box(o, 'name', { oninput: function (e) {
@@ -111,9 +125,9 @@
         const bad = !o.name.trim() ? 'Type the client\'s name.' : addressProblem(o.address);
         if (bad) throw new Error(bad);
         go.disabled = true;
-        const r = await session.job('create', { name: o.name.trim(), username: o.username, collectorAddress: o.address.trim(),
+        const r = await session.job('create', { name: o.name.trim(), username: o.username, collectorAddress: o.address.trim(), collectWhen: o.when,
           records: [{ kind: 'setting', id: 'business', data: { name: o.name.trim(), address: '', phone: '', email: '' } }] });
-        screenLink(r.id, o.name.trim(), r.username, r.token, true);
+        screenLink(r.id, o.name.trim(), r.username, r.token, true, o.when);
       } catch (e) { go.disabled = false; problem.replaceChildren(UI.errors(e.message)); window.scrollTo(0, 0); }
     } }, 'Add and get their link');
     show(UI.bar('Add a client', { back: screenClients }), problem,
@@ -121,15 +135,16 @@
         UI.field('Client\'s name', name, 'As it is in Invoice Collector. They can change how it looks on their invoices.'),
         UI.field('Username', user, 'What they sign in with.')),
         UI.field('Invoice Collector address', addr, 'Where their invoices are filed. Check it matches the sales address on their page in Invoice Collector.'),
+        whenField(o),
         h('div', { class: 'actions' }, go)));
     name.focus();
   }
 
-  function screenLink(id, name, username, token, isNew) {
+  function screenLink(id, name, username, token, isNew, when) {
     const link = APP + '#join=' + token;
     const first = name.split(' ')[0];
     const words = isNew
-      ? 'Hi, here\'s your invoicing app from ' + C.firm + '. It makes your invoices on your phone and sends us our copy, so there\'s nothing to post or drop in.\n\nOpen this on your phone and choose a password:\n' + link +
+      ? 'Hi, here\'s your invoicing app from ' + C.firm + '. It makes your invoices on your phone' + (when === 'paid' ? '. Mark each one as paid when the money comes in and it sends us our copy' : ' and sends us our copy') + ', so there\'s nothing to post or drop in.\n\nOpen this on your phone and choose a password:\n' + link +
         '\n\nYour username is ' + username + '. The link is just for you and works for 14 days. Once you\'re in, follow the steps to put it on your home screen.'
       : 'Hi, here\'s a new link for your invoicing app. Open it on your phone and choose a new password:\n' + link + '\n\nYour username is ' + username + '. The link is just for you and works for 14 days. Your invoices are all still there.';
     const text = h('textarea', { class: 'copy', readonly: true, value: words, onclick: function (e) { e.target.select(); } });
@@ -157,12 +172,16 @@
       clients = both[0]; c = clients.find(function (x) { return x.id === id; }); data = both[1].accounts[0];
     } catch (e) { return fail(e); }
     if (!c) return screenClients();
-    const o = { name: c.name, address: c.collectorAddress }, problem = h('div');
+    const o = { name: c.name, address: c.collectorAddress, when: c.collectWhen }, problem = h('div');
+    const unpaid = data.invoices.filter(function (i) { return i.waits; }).length, stands = standings(data);
     const save = async function (paused) {
       try {
         const bad = !o.name.trim() ? 'Type the client\'s name.' : addressProblem(o.address);
         if (bad) throw new Error(bad);
-        await session.rpc('firm_save_account', { p_id: id, p_name: o.name, p_collector_address: o.address, p_paused: paused });
+        if (o.when !== c.collectWhen && !confirm(o.when === 'paid'
+          ? 'From now on, Invoice Collector gets ' + c.name + '\'s invoices once they\'re marked as paid. The ones it already has stay there. Let ' + c.name + ' know they need to mark invoices as paid.'
+          : 'From now on, Invoice Collector gets ' + c.name + '\'s invoices as soon as they\'re issued.' + (unpaid ? ' ' + unpaid + ' that ' + (unpaid === 1 ? 'hasn\'t' : 'haven\'t') + ' been paid will go now.' : ''))) return;
+        await session.rpc('firm_save_account', { p_id: id, p_name: o.name, p_collector_address: o.address, p_paused: paused, p_collect_when: o.when });
         screenClient(id);
       } catch (e) { problem.replaceChildren(UI.errors(e.message)); window.scrollTo(0, 0); }
     };
@@ -171,30 +190,50 @@
       h('div', { class: 'actions' }, h('a', { class: 'btn', href: 'index.html#as=' + id }, 'Open their account'),
         h('button', { class: 'btn light', onclick: async function () {
           if (c.joined && !confirm('Make a new link for ' + c.name + '? Using it sets a new password and signs out any phone they\'re signed in on.')) return;
-          try { const r = await session.job('link', { id: id }); screenLink(id, c.name, r.username, r.token, !c.joined); } catch (e) { problem.replaceChildren(UI.errors(e.message)); }
+          try { const r = await session.job('link', { id: id }); screenLink(id, c.name, r.username, r.token, !c.joined, c.collectWhen); } catch (e) { problem.replaceChildren(UI.errors(e.message)); }
         } }, c.joined ? 'Forgotten password: new link' : 'Make a new link')),
       h('div', { class: 'card' }, h('div', { class: 'grid' }, UI.field('Client\'s name', box(o, 'name')),
-        UI.field('Invoice Collector address', box(o, 'address', { autocapitalize: 'none', placeholder: addressFor(c.name) }), 'Leave it empty and their invoices wait here until you add one.')),
+        UI.field('Invoice Collector address', box(o, 'address', { autocapitalize: 'none', placeholder: addressFor(c.name) }), 'Leave it empty and their invoices wait here until you add one.')), whenField(o),
         h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: function () { save(c.paused); } }, 'Save'),
           h('button', { class: 'btn plain', onclick: function () { if (c.paused || confirm('Switch off ' + c.name + '\'s account? They won\'t be able to use the app until you switch it back on. Nothing is deleted.')) save(!c.paused); } }, c.paused ? 'Switch their account back on' : 'Switch their account off'))),
       h('div', { class: 'card' }, h('dl', { class: 'kv' }, UI.kv('Status', h('span', null, status(c))), UI.kv('Last used the app', c.lastSeenAt ? ukTime(c.lastSeenAt) : 'Not yet'), UI.kv('Added', UI.when(c.createdAt)))),
       h('div', { class: 'card scroll' }, h('h2', null, 'Invoices sent'), sent.length ? h('table', null,
-        h('thead', null, h('tr', null, h('th', null, 'Number'), h('th', null, 'Date'), h('th', null, 'Customer'), h('th', { class: 'num' }, 'Net'), h('th', { class: 'num' }, 'VAT'), h('th', { class: 'num' }, 'CIS'), h('th', { class: 'num' }, 'Due'), h('th', null, 'Invoice Collector'))),
+        h('thead', null, h('tr', null, h('th', null, 'Number'), h('th', null, 'Date'), h('th', null, 'Customer'), h('th', { class: 'num' }, 'Net'), h('th', { class: 'num' }, 'VAT'), h('th', { class: 'num' }, 'CIS'), h('th', { class: 'num' }, 'Due'), h('th', null, 'Paid'), h('th', null, 'Invoice Collector'))),
         h('tbody', null, sent.slice(0, 300).map(function (i) {
           const open = i.status !== 'sent', t = (open ? i.data.was.data.totals : i.data.totals) || {};
-          if (open) return h('tr', null, h('td', null, i.number), h('td', null, TS.ukDate(i.data.date)), h('td', null, (i.data.customer || {}).name || ''), h('td', { colspan: 4, class: 'muted' }, 'Was ' + TS.money(t.due)),
+          if (open) return h('tr', null, h('td', null, i.number), h('td', null, TS.ukDate(i.data.date)), h('td', null, (i.data.customer || {}).name || ''), h('td', { colspan: 5, class: 'muted' }, 'Was ' + TS.money(t.due)),
             h('td', null, h('span', { class: 'pill warn' }, 'Being changed, not sent again yet')));
-          const held = !i.collectedAt && i.holdUntil && new Date(i.holdUntil) > Date.now(), gone = i.data.cancelled;
-          return h('tr', null, h('td', null, i.number, gone || i.data.amends ? [h('br'), h('span', { class: 'pill' }, gone ? 'Cancelled' : 'Amended')] : null), h('td', null, TS.ukDate(i.data.date)), h('td', null, (i.data.customer || {}).name || ''),
-            h('td', { class: 'num' }, TS.money(t.net)), h('td', { class: 'num' }, t.drc ? 'Reverse charge' : TS.money(t.vat)), h('td', { class: 'num' }, t.cis ? '-' + TS.money(t.cis) : ''), h('td', { class: 'num' }, TS.money(t.due)),
-            h('td', null, i.collectedAt ? (gone ? 'Told ' : 'Filed ') + UI.when(i.collectedAt) : held ? 'Not confirmed yet. Goes at ' + UI.until(i.holdUntil) + ' if they don\'t' : 'Waiting', held ? [h('br'), h('button', { class: 'link small', onclick: async function () {
-              if (!confirm('Let Invoice Collector have ' + i.number + ' now, without waiting for ' + c.name + ' to confirm it?')) return;
+          const held = !i.collectedAt && i.holdUntil && new Date(i.holdUntil) > Date.now(), gone = i.data.cancelled, credit = i.data.credit;
+          const waits = i.waits && !gone, never = waits && stands(i).state === 'bad', owe = function (p) { return (credit && p ? '-' : '') + TS.money(p); };
+          return h('tr', null, h('td', null, i.number, gone || i.data.amends ? [h('br'), h('span', { class: 'pill' }, gone ? 'Cancelled' : 'Amended')] : null, credit ? [h('br'), h('small', { class: 'muted' }, 'Credit note for ' + credit.number)] : null), h('td', null, TS.ukDate(i.data.date)), h('td', null, (i.data.customer || {}).name || ''),
+            h('td', { class: 'num' }, owe(t.net)), h('td', { class: 'num' }, t.drc ? 'Reverse charge' : owe(t.vat)), h('td', { class: 'num' }, t.cis ? (credit ? '' : '-') + TS.money(t.cis) : ''), h('td', { class: 'num' }, owe(t.due)),
+            h('td', null, gone || credit ? '' : paidCell(i, stands(i), t)),
+            h('td', null, i.collectedAt ? (gone ? 'Told ' : 'Filed ') + UI.when(i.collectedAt) : held ? (waits ? 'Not confirmed or paid yet' : 'Not confirmed yet. Goes at ' + UI.until(i.holdUntil) + ' if they don\'t')
+              : never ? 'Not sent, as it was never paid' : waits ? (credit ? 'Goes when its invoice does' : 'Goes when it\'s paid') : 'Waiting', held || waits ? [h('br'), h('button', { class: 'link small', onclick: async function () {
+              if (!confirm('Let Invoice Collector have ' + i.number + ' now, without waiting for ' + (waits ? 'it to be paid?' : c.name + ' to confirm it?'))) return;
               try { await session.rpc('firm_release', { p_account: id, p_invoice: i.id }); screenClient(id); } catch (e) { problem.replaceChildren(UI.errors(e.message)); }
-            } }, 'Don\'t wait')] : null, i.collectedAt && !gone && Date.now() - new Date(i.collectedAt) < 89 * 86400000 ? [h('br'), h('button', { class: 'link small', onclick: async function () {
+            } }, waits ? 'Send it now' : 'Don\'t wait')] : null, i.collectedAt && !gone && Date.now() - new Date(i.collectedAt) < 89 * 86400000 ? [h('br'), h('button', { class: 'link small', onclick: async function () {
               if (!confirm('Send ' + i.number + ' to Invoice Collector again? Only needed if it was deleted there.')) return;
               try { await session.rpc('firm_collect_again', { p_account: id, p_invoice: i.id }); screenClient(id); } catch (e) { problem.replaceChildren(UI.errors(e.message)); }
             } }, 'Send again')] : null));
         }))) : h('p', { class: 'muted' }, 'None yet.')));
+  }
+
+  /** Works out how each invoice in a client's backup stands: the same sums as their phone (TS.standing). */
+  function standings(data) {
+    const live = data.records.filter(function (r) { return r.kind === 'payment' && !r.deleted; }).map(function (r) { return r.data; });
+    const credits = data.invoices.filter(function (i) { return i.status === 'sent' && i.data.credit && !i.data.cancelled; }).map(function (i) { return i.data; });
+    return function (i) {
+      return TS.standing(i.data, live.filter(function (p) { return p.invoice === i.id; }), credits.filter(function (d) { return d.credit.of === i.id; }));
+    };
+  }
+  function paidCell(i, m, t) {
+    const small = function (words) { return [h('br'), h('small', { class: 'muted' }, words)]; };
+    if (m.state === 'paid') return ['Paid' + (m.last ? ' ' + TS.ukDate(m.last) : ''), m.owe ? small('Owes them ' + TS.money(m.owe)) : null];
+    if (m.state === 'credited') return ['Credited in full', m.owe ? small('Owes them ' + TS.money(m.owe)) : null];
+    if (m.state === 'bad') return [h('span', { class: 'pill warn' }, 'Bad debt'), small(TS.money(m.left) + ' since ' + TS.ukDate(m.bad) + (t.vat ? '. VAT relief from ' + TS.ukDate(TS.vatReliefFrom(i.data)) + ', if the VAT was paid by invoice date' : ''))];
+    return [h('span', { class: m.overdue ? 'pill warn' : 'pill' }, m.overdue ? 'Overdue' : m.state === 'part' ? 'Part paid' : 'Not paid'),
+      small((m.state === 'part' ? TS.money(m.left) + ' left, due ' : 'Due ') + TS.ukDate(i.data.dueDate))];
   }
 
   // ------------------------------------------------------------------ settings

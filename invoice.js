@@ -127,6 +127,42 @@
     return out;
   };
 
+  // ------------------------------------------------------------------ what has been paid
+
+  /** The same day so many months on, or the last day of a shorter month. */
+  TS.addMonths = function (iso, months) {
+    const [y, mo, d] = iso.split('-').map(Number);
+    const last = new Date(Date.UTC(y, mo + months, 0)).getUTCDate();
+    return new Date(Date.UTC(y, mo - 1 + months, Math.min(d, last))).toISOString().slice(0, 10);
+  };
+
+  /**
+   * How a sent invoice stands. d: its data. payments: those for it, [{type: 'paid'|'refund'|'bad', on, amount}].
+   * credits: the data of the credit notes for it that still stand. Sums as public.invoice_money on the server.
+   * state: 'cancelled', 'credit' (it is a credit note), 'unpaid', 'part', 'paid', 'credited' (credit notes cover it all)
+   * or 'bad' (the client has given up on what is left).
+   */
+  TS.standing = function (d, payments, credits, today) {
+    const add = function (list, get) { return (list || []).reduce(function (a, x) { return a + (get(x) || 0); }, 0); };
+    const due = (d.totals && d.totals.due) || 0;
+    const received = add(payments, function (p) { return p.type === 'paid' ? p.amount : 0; });
+    const paid = received - add(payments, function (p) { return p.type === 'refund' ? p.amount : 0; });
+    const credited = add(credits, function (c) { return c.totals && c.totals.due; });
+    const owed = due - credited - paid, bad = (payments || []).find(function (p) { return p.type === 'bad'; });
+    const state = d.cancelled ? 'cancelled' : d.credit ? 'credit' : owed <= 0 ? (credited && credited >= due ? 'credited' : 'paid')
+      : bad ? 'bad' : received > 0 ? 'part' : 'unpaid';
+    const open = state === 'unpaid' || state === 'part';
+    return {
+      state: state, due: due, received: received, paid: paid, credited: credited,
+      left: open || state === 'bad' ? owed : 0, owe: d.cancelled || d.credit ? 0 : Math.max(0, -owed),   // owe: they've paid too much
+      open: open, overdue: open && !!d.dueDate && d.dueDate < (today || TS.today()),
+      settled: received > 0 && (owed <= 0 || !!bad), bad: bad && owed > 0 ? bad.on : '',
+      last: (payments || []).filter(function (p) { return p.type === 'paid'; }).map(function (p) { return p.on; }).sort().pop() || '',
+    };
+  };
+  /** The first day VAT on a bad debt can be claimed back: six months after it was due, or after the invoice if that is later. */
+  TS.vatReliefFrom = function (d) { return TS.addMonths(d.dueDate > d.date ? d.dueDate : d.date, 6); };
+
   // ------------------------------------------------------------------ invoice numbers
 
   TS.invoiceNumber = function (prefix, n) {
@@ -146,7 +182,7 @@
 
   TS.pdfFileName = function (inv) {
     const who = String(inv.customer && inv.customer.name || '').replace(/[^A-Za-z0-9 &.\-]/g, '').trim().slice(0, 40);
-    return 'Invoice ' + inv.number.replace(/[^A-Za-z0-9\-]/g, '') + (who ? ' - ' + who : '') + '.pdf';
+    return (inv.credit ? 'Credit note ' : 'Invoice ') + inv.number.replace(/[^A-Za-z0-9\-]/g, '') + (who ? ' - ' + who : '') + '.pdf';
   };
 
   // ------------------------------------------------------------------ checks on what is typed: the tidy form, or null

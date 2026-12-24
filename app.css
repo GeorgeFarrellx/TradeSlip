@@ -179,6 +179,10 @@ a.btn.light { color: var(--brand); }
 .iconbtn.pale { color: #d6efeb; }
 .install .btn.light { margin-top: 0; }
 
+.state { font-weight: 700; font-size: 18px; }
+.state.good { color: var(--good); }
+.state.warn { color: var(--warn); }
+
 /* the firm's page */
 .wide main { max-width: 980px; }
 .wide .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 0 16px; }
