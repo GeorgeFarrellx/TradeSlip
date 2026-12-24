@@ -1,8 +1,10 @@
-/* TradeSlip: makes the invoice PDF on the phone. A small PDF writer using the built-in Helvetica fonts, so the
+/* Easy Invoice: makes the invoice PDF on the phone. A small PDF writer using the built-in Helvetica fonts, so the
    text is real text (Invoice Collector and Invoice Assist can read it) and nothing is downloaded. */
 (function (g) {
   'use strict';
   const TS = g.TS = g.TS || {};
+
+  TS.APP = 'Easy Invoice';   // written inside each new PDF, and kept with the invoice so it can be remade exactly
 
   const INK = [20, 24, 31], GREY = [100, 108, 120], RULE = [210, 214, 220];
 
@@ -87,8 +89,9 @@
     add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
     add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
     const when = 'D:' + String(info.made || new Date().toISOString()).replace(/[^0-9]/g, '').slice(0, 14).padEnd(14, '0') + 'Z';
+    const by = esc(clean(info.by || 'TradeSlip'));   // invoices from before the app's name changed don't say
     const infoId = add('<< /Title (' + esc(clean(info.title || 'Invoice')) + ') /Author (' + esc(clean(info.author || '')) +
-      ') /Creator (TradeSlip) /Producer (TradeSlip) /CreationDate (' + when + ') >>');
+      ') /Creator (' + by + ') /Producer (' + by + ') /CreationDate (' + when + ') >>');
     let logoId = 0;
     const image = [].concat.apply([], this.pages).find(function (o) { return o.k === 'image'; });
     if (image) {
@@ -396,11 +399,11 @@
 
   /**
    * The invoice as PDF bytes.
-   * inv: {number, date, dueDate, terms, ref, customer:{name,address}, lines, madeAt};
+   * inv: {number, date, dueDate, terms, ref, customer:{name,address}, lines, madeAt, madeWith};
    * cfg: {business, vat, cis, bank, template, logo}, as they were when the invoice was made.
    */
   TS.invoicePdf = function (inv, cfg) {
-    return layOut(inv, cfg).bytes({ title: (inv.credit ? 'Credit note ' : 'Invoice ') + inv.number, author: (cfg.business || {}).name, made: inv.madeAt });
+    return layOut(inv, cfg).bytes({ title: (inv.credit ? 'Credit note ' : 'Invoice ') + inv.number, author: (cfg.business || {}).name, made: inv.madeAt, by: inv.madeWith });
   };
   /** The same invoice as pages for TS.paintPage. */
   TS.invoicePages = function (inv, cfg) { return layOut(inv, cfg).pages; };

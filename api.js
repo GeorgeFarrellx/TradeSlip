@@ -1,4 +1,4 @@
-/* TradeSlip: signing in, staying signed in, and asking the server. Used by the app and the firm's page. */
+/* Easy Invoice: signing in, staying signed in, and asking the server. Used by the app and the firm's page. */
 (function (g) {
   'use strict';
   const TS = g.TS = g.TS || {};

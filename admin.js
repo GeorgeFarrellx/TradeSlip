@@ -1,4 +1,4 @@
-/* TradeSlip: the firm's page. Add a client, get the link to send them, set where their invoices are filed in Invoice
+/* Easy Invoice: the firm's page. Add a client, get the link to send them, set where their invoices are filed in Invoice
    Collector, open their account to fill it in for them, and see what they've sent. */
 (function () {
   'use strict';
@@ -13,7 +13,7 @@
   const ukTime = function (iso) { return iso ? UI.when(iso) + ' ' + new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : ''; };
   const fail = function (e) {
     if (e.kind === 'signin' || e.status === 403) return screenSignIn(e.kind === 'signin' ? 'Please sign in again.' : 'That sign-in isn\'t for this page.');
-    show(UI.bar('TradeSlip'), UI.errors(e.message), h('button', { class: 'btn', onclick: screenClients }, 'Try again'));
+    show(UI.bar('Easy Invoice'), UI.errors(e.message), h('button', { class: 'btn', onclick: screenClients }, 'Try again'));
   };
 
   // ------------------------------------------------------------------ getting in
@@ -22,7 +22,7 @@
     const user = h('input', { value: username || 'george', autocomplete: 'username', autocapitalize: 'none', name: 'username' });
     const pass = h('input', { type: 'password', autocomplete: 'current-password', name: 'password' });
     const problem = h('div', null, message ? UI.errors(message) : null);
-    show(UI.bar('TradeSlip', { sub: C.firm }), problem, h('form', { class: 'card', onsubmit: async function (e) {
+    show(UI.bar('Easy Invoice', { sub: C.firm }), problem, h('form', { class: 'card', onsubmit: async function (e) {
       e.preventDefault();
       try {
         const s = await session.signIn(user.value, pass.value);
@@ -40,7 +40,7 @@
     const pass = h('input', { type: 'password', autocomplete: 'new-password', minlength: 12, name: 'new-password' });
     const twice = h('input', { type: 'password', autocomplete: 'new-password', name: 'new-password-again' });
     const problem = h('div');
-    show(UI.bar('TradeSlip', { sub: 'Your admin sign-in' }), problem, h('form', { class: 'card', onsubmit: async function (e) {
+    show(UI.bar('Easy Invoice', { sub: 'Your admin sign-in' }), problem, h('form', { class: 'card', onsubmit: async function (e) {
       e.preventDefault();
       try {
         if (pass.value !== twice.value) throw new Error('The two passwords don\'t match.');
@@ -61,7 +61,7 @@
     catch (e) { return fail(e); }
     const waiting = clients.reduce(function (a, c) { return a + c.waiting; }, 0);
     const quiet = keys.length && keys.every(function (k) { return !k.lastUsedAt || Date.now() - new Date(k.lastUsedAt) > 36 * 3600000; });
-    show(UI.bar('Clients', { sub: 'TradeSlip', right: h('button', { class: 'iconbtn', onclick: screenSettings }, 'Settings') }),
+    show(UI.bar('Clients', { sub: 'Easy Invoice', right: h('button', { class: 'iconbtn', onclick: screenSettings }, 'Settings') }),
       !keys.length ? h('div', { class: 'banner' }, 'Invoice Collector isn\'t connected, so invoices are waiting here. Connect it under Settings.')
         : waiting && quiet ? h('div', { class: 'banner' }, 'Invoice Collector hasn\'t looked for invoices in the last day and a half, and ' + waiting + (waiting === 1 ? ' is' : ' are') + ' waiting. Is it running?') : null,
       h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: screenAdd }, '＋ Add a client')),
@@ -144,9 +144,9 @@
     const link = APP + '#join=' + token;
     const first = name.split(' ')[0];
     const words = isNew
-      ? 'Hi, here\'s your invoicing app from ' + C.firm + '. It makes your invoices on your phone' + (when === 'paid' ? '. Mark each one as paid when the money comes in and it sends us our copy' : ' and sends us our copy') + ', so there\'s nothing to post or drop in.\n\nOpen this on your phone and choose a password:\n' + link +
+      ? 'Hi, here\'s Easy Invoice, your invoicing app from ' + C.firm + '. It makes your invoices on your phone' + (when === 'paid' ? '. Mark each one as paid when the money comes in and it sends us our copy' : ' and sends us our copy') + ', so there\'s nothing to post or drop in.\n\nOpen this on your phone and choose a password:\n' + link +
         '\n\nYour username is ' + username + '. The link is just for you and works for 14 days. Once you\'re in, follow the steps to put it on your home screen.'
-      : 'Hi, here\'s a new link for your invoicing app. Open it on your phone and choose a new password:\n' + link + '\n\nYour username is ' + username + '. The link is just for you and works for 14 days. Your invoices are all still there.';
+      : 'Hi, here\'s a new link for Easy Invoice, your invoicing app. Open it on your phone and choose a new password:\n' + link + '\n\nYour username is ' + username + '. The link is just for you and works for 14 days. Your invoices are all still there.';
     const text = h('textarea', { class: 'copy', readonly: true, value: words, onclick: function (e) { e.target.select(); } });
     const copy = function (what, value) {
       const b = h('button', { class: 'btn light', onclick: async function () {
@@ -244,7 +244,7 @@
     const problem = h('div');
     show(UI.bar('Settings', { back: screenClients }), problem,
       h('div', { class: 'card' }, h('h2', null, 'Invoice Collector'),
-        typeof newKey === 'string' ? h('div', { class: 'banner good' }, h('b', null, 'New key. Copy it now: it isn\'t shown again.'), h('input', { readonly: true, value: newKey, onclick: function (e) { e.target.select(); } }), 'In Invoice Collector, open Settings, then TradeSlip, and paste it there.') : null,
+        typeof newKey === 'string' ? h('div', { class: 'banner good' }, h('b', null, 'New key. Copy it now: it isn\'t shown again.'), h('input', { readonly: true, value: newKey, onclick: function (e) { e.target.select(); } }), 'In Invoice Collector, open Settings, then Easy Invoice, and paste it there.') : null,
         keys.length ? h('table', null, h('thead', null, h('tr', null, h('th', null, 'Connected'), h('th', null, 'Last looked'), h('th', null, ''))),
           h('tbody', null, keys.map(function (k) {
             return h('tr', null, h('td', null, k.label || 'Invoice Collector', h('br'), h('span', { class: 'muted small' }, 'Since ' + UI.when(k.createdAt))), h('td', null, k.lastUsedAt ? ukTime(k.lastUsedAt) : 'Never'),
@@ -255,7 +255,7 @@
         h('div', { class: 'actions' }, h('button', { class: 'btn light', onclick: async function () {
           try {
             const all = await session.rpc('firm_backup', {}), url = URL.createObjectURL(new Blob([JSON.stringify(all, null, 1)], { type: 'application/json' }));
-            const a = h('a', { href: url, download: 'TradeSlip backup ' + TS.today() + '.json' }); document.body.append(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+            const a = h('a', { href: url, download: 'Easy Invoice backup ' + TS.today() + '.json' }); document.body.append(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
           } catch (e) { problem.replaceChildren(UI.errors(e.message)); }
         } }, 'Download a backup'))),
       h('button', { class: 'btn plain', onclick: async function () { await session.signOut(); screenSignIn(); } }, 'Sign out'));

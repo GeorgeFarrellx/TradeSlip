@@ -1,4 +1,4 @@
-/* TradeSlip: the client's account on this phone. Every change is saved here first, so the app works with no signal,
+/* Easy Invoice: the client's account on this phone. Every change is saved here first, so the app works with no signal,
    and is sent to the server when there is one. The server's side is the function "sync" in supabase/migrations. */
 (function (g) {
   'use strict';

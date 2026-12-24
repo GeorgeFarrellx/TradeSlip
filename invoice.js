@@ -1,4 +1,4 @@
-/* TradeSlip: invoice maths, money, and checks on what is typed. Shared by the app, the firm's page and the tests.
+/* Easy Invoice: invoice maths, money, and checks on what is typed. Shared by the app, the firm's page and the tests.
    All money is held in whole pence, so nothing is lost to rounding. */
 (function (g) {
   'use strict';

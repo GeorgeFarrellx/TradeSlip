@@ -1,4 +1,4 @@
-/* TradeSlip: where the app's server is, and the firm it belongs to. Nothing here is secret: the key is Supabase's
+/* Easy Invoice: where the app's server is, and the firm it belongs to. Nothing here is secret: the key is Supabase's
    "publishable" one, which only lets the app ask. What anyone may see or do is decided on the server. */
 window.TRADESLIP = {
   url: 'https://lrmmjkyaueyguwfqgmhk.supabase.co',

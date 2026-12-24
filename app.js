@@ -1,4 +1,4 @@
-/* TradeSlip: the client's app. The screens are here; the account and syncing are in store.js, signing in is in
+/* Easy Invoice: the client's app. The screens are here; the account and syncing are in store.js, signing in is in
    api.js, the sums in invoice.js and the PDF in pdf.js. */
 (function () {
   'use strict';
@@ -27,7 +27,7 @@
     const pass = h('input', { type: 'password', autocomplete: 'current-password', name: 'password' });
     const go = h('button', { class: 'btn', type: 'submit' }, 'Sign in');
     const problem = h('div');
-    show(UI.bar('Invoices'),
+    show(UI.bar('Easy Invoice'),
       message ? UI.errors(message) : null, problem,
       h('form', { class: 'card', onsubmit: async function (e) {
         e.preventDefault();
@@ -48,11 +48,11 @@
   /** From the link the firm sent: choose a password. */
   async function screenJoin(token) {
     current = 'join';
-    show(UI.bar('Invoices'), h('p', { class: 'muted' }, 'Opening your account…'));
+    show(UI.bar('Easy Invoice'), h('p', { class: 'muted' }, 'Opening your account…'));
     let link;
     try { link = await TS.openJob('peek', { token: token }); }
     catch (e) {
-      show(UI.bar('Invoices'), UI.errors(e.kind === 'offline' ? 'You need the internet to set up your account. Check your signal, then try again.' : e.message),
+      show(UI.bar('Easy Invoice'), UI.errors(e.kind === 'offline' ? 'You need the internet to set up your account. Check your signal, then try again.' : e.message),
         h('button', { class: 'btn', onclick: function () { screenJoin(token); } }, 'Try again'));
       return;
     }
@@ -89,7 +89,7 @@
 
   function screenPaused() {
     current = 'paused';
-    show(UI.bar('Invoices'), h('div', { class: 'card' }, h('p', null, h('b', null, 'This account is switched off at the moment.')),
+    show(UI.bar('Easy Invoice'), h('div', { class: 'card' }, h('p', null, h('b', null, 'This account is switched off at the moment.')),
       h('p', { class: 'muted' }, 'Please contact ' + firm + '.')),
       h('button', { class: 'btn light', onclick: function () { store.sync().then(function () { store.paused ? screenPaused() : screenHome(); }); } }, 'Try again'));
   }
@@ -100,10 +100,10 @@
     store = await TS.openStore(visiting || who.id, session, fromServer, !!visiting);
     loadEditing();
     if (!store.known) {
-      show(UI.bar('Invoices'), h('p', { class: 'muted' }, 'Getting your account…'));
+      show(UI.bar('Easy Invoice'), h('p', { class: 'muted' }, 'Getting your account…'));
       await store.sync();
       if (!store.known && !store.paused) {
-        show(UI.bar('Invoices'), UI.errors(store.state === 'offline' ? 'You need the internet the first time. Check your signal, then try again.' : (store.error || 'Your account couldn\'t be opened.')),
+        show(UI.bar('Easy Invoice'), UI.errors(store.state === 'offline' ? 'You need the internet the first time. Check your signal, then try again.' : (store.error || 'Your account couldn\'t be opened.')),
           h('button', { class: 'btn', onclick: enter }, 'Try again'),
           h('button', { class: 'btn plain', onclick: async function () { await session.signOut(); screenSignIn(); } }, 'Sign in as someone else'));
         return;
@@ -167,7 +167,7 @@
       h('ol', null,
         h('li', null, 'Tap ', h('b', null, 'Share'), ' (the square with an arrow). On newer iPhones it\'s under ', h('b', null, '•••'), '.'),
         h('li', null, 'Tap ', h('b', null, 'Add to Home Screen'), ', then ', h('b', null, 'Add'), '.'),
-        h('li', null, 'Open ', h('b', null, 'Invoices'), ' from your home screen from now on.')),
+        h('li', null, 'Open ', h('b', null, 'Easy Invoice'), ' from your home screen from now on.')),
       h('p', { class: 'small' }, 'Can\'t see Add to Home Screen? Scroll down the list. If it isn\'t there, open this page in Safari first.'), hide);
   }
 
@@ -200,7 +200,7 @@
     drawTabs(); fill();
     (inPlace ? showInPlace : show)(
       visitingBar(),
-      UI.bar(b.name || (store.account && store.account.name) || 'Invoices', { sub: 'Invoices', right: h('button', { class: 'iconbtn', onclick: screenAccount }, 'Account') }),
+      UI.bar(b.name || (store.account && store.account.name) || 'Easy Invoice', { sub: 'Easy Invoice', right: h('button', { class: 'iconbtn', onclick: screenAccount }, 'Account') }),
       notice ? h('div', { class: 'banner good' }, notice === 'welcome' ? 'You\'re all set up and signed in.' : notice) : null,
       installCard(), statusBanner(),
       h('button', { class: 'btn big', onclick: function () { newInvoice(); } }, '＋  New invoice'),
@@ -508,7 +508,7 @@
     keep();
     return { id: e.id, number: e.number, status: 'draft', data: {
       customerId: e.data.customerId, customer: customer, date: e.data.date, dueDate: TS.addDays(e.data.date, days), terms: days, ref: String(e.data.ref || '').trim(),
-      lines: lines, config: config, madeAt: new Date().toISOString(),
+      lines: lines, config: config, madeAt: new Date().toISOString(), madeWith: TS.APP,
       totals: { net: t.net, vat: t.vatCharged, vatReverse: t.vatReverse, total: t.total, cis: t.cisDeduction, cisRate: t.cisRate, labour: t.labour, materials: t.materials,
         due: t.due, vatReg: t.vatReg, cisOn: t.cisOn, drc: t.drc },
       amends: amends(e.data.was), credit: credit ? Object.assign({}, credit, { reason: credit.reason.trim() }) : undefined,
@@ -999,7 +999,7 @@
       return enter();
     }
     if (asked.app) {
-      show(UI.bar('Invoices'), h('p', { class: 'muted' }, 'Opening your account…'));
+      show(UI.bar('Easy Invoice'), h('p', { class: 'muted' }, 'Opening your account…'));
       try {
         const r = await TS.openJob('open', { token: asked.app });
         if (r.ok) { session.keep(r.session); return enter(); }
@@ -1009,7 +1009,7 @@
     if (asked.join) return screenJoin(asked.join);
     screenSignIn();
   })().catch(function (e) {
-    show(UI.bar('Invoices'), UI.errors('Something went wrong opening the app (' + e.message + '). Close it and open it again.'));
+    show(UI.bar('Easy Invoice'), UI.errors('Something went wrong opening the app (' + e.message + '). Close it and open it again.'));
   });
 
   window.TradeSlip = { get store() { return store; }, session: session };   // for testing

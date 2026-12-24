@@ -1,6 +1,6 @@
 {
-  "name": "Invoices",
-  "short_name": "Invoices",
+  "name": "Easy Invoice",
+  "short_name": "Easy Invoice",
   "description": "Send invoices from your phone.",
   "display": "standalone",
   "background_color": "#f3f5f7",

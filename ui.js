@@ -1,4 +1,4 @@
-/* TradeSlip: small building blocks for the screens, shared by the app and the firm's page. */
+/* Easy Invoice: small building blocks for the screens, shared by the app and the firm's page. */
 (function (g) {
   'use strict';
   const UI = g.UI = {};
