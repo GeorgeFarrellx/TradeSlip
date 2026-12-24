@@ -1,6 +1,8 @@
 # Easy Invoice
 
-The files of the Easy Invoice website: https://georgefarrellx.github.io/TradeSlip/
+The files of the Easy Invoice website: https://georgefarrellx.github.io/easyinvoice/
+
+`TradeSlip/` has the same files, at the address it used to have.
 
 They are copied here automatically. Don't change them here: the next version would replace them.
 
