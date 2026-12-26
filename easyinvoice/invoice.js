@@ -160,6 +160,15 @@
       last: (payments || []).filter(function (p) { return p.type === 'paid'; }).map(function (p) { return p.on; }).sort().pop() || '',
     };
   };
+  /**
+   * The credit notes, out of these invoices, that still take something off. One that is being changed counts as it was sent
+   * until the new one goes or it is thrown away: it can still be left as it was, so what it took off isn't free to take off again.
+   */
+  TS.creditNotes = function (invoices) {
+    return (invoices || []).filter(function (i) { return i.data.credit && !i.deleted; })
+      .map(function (i) { return i.status === 'sent' ? i : Object.assign({}, i, { data: (i.data.was || {}).data }); })
+      .filter(function (i) { return i.data && !i.data.cancelled; });
+  };
   /** The first day VAT on a bad debt can be claimed back: six months after it was due, or after the invoice if that is later. */
   TS.vatReliefFrom = function (d) { return TS.addMonths(d.dueDate > d.date ? d.dueDate : d.date, 6); };
 

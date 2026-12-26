@@ -1,7 +1,7 @@
 /* Easy Invoice: opens the app straight away, with or without a signal. All its files are saved together, as one version,
    and used from the phone. A new version is fetched in the background and used the next time the app is opened.
    VERSION is worked out from the files by tools/stamp.py: run that before publishing. */
-const VERSION = '1ec320373959';
+const VERSION = '824d60b97996';
 const FILES = ['./', 'app.css', 'config.js', 'ui.js', 'invoice.js', 'pdf.js', 'api.js', 'store.js', 'app.js',
   'admin.html', 'admin.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 // The app is at two addresses (config.js). Each keeps its own copy, so updating one never takes the other's away.

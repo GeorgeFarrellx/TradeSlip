@@ -222,7 +222,7 @@
   /** Works out how each invoice in a client's backup stands: the same sums as their phone (TS.standing). */
   function standings(data) {
     const live = data.records.filter(function (r) { return r.kind === 'payment' && !r.deleted; }).map(function (r) { return r.data; });
-    const credits = data.invoices.filter(function (i) { return i.status === 'sent' && i.data.credit && !i.data.cancelled; }).map(function (i) { return i.data; });
+    const credits = TS.creditNotes(data.invoices).map(function (i) { return i.data; });
     return function (i) {
       return TS.standing(i.data, live.filter(function (p) { return p.invoice === i.id; }), credits.filter(function (d) { return d.credit.of === i.id; }));
     };

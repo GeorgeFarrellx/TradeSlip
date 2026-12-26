@@ -268,7 +268,7 @@
           const p = S.payments[id];
           if (!p.deleted) (paid[p.data.invoice] = paid[p.data.invoice] || []).push(Object.assign({ id: id }, p.data));
         });
-        store.invoices().forEach(function (i) { if (i.data.credit && i.status === 'sent' && !i.data.cancelled) (credits[i.data.credit.of] = credits[i.data.credit.of] || []).push(i); });
+        TS.creditNotes(store.invoices()).forEach(function (i) { (credits[i.data.credit.of] = credits[i.data.credit.of] || []).push(i); });
         return function (inv) {
           const list = (paid[inv.id] || []).sort(function (a, b) { return a.on < b.on ? -1 : a.on > b.on ? 1 : 0; }), notes = credits[inv.id] || [];
           return Object.assign(TS.standing(inv.data, list, notes.map(function (c) { return c.data; })), { payments: list, credits: notes });
